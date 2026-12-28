@@ -107,8 +107,7 @@ private fun XtremeHome() {
                     parseM3u(text, finalUrl)
                 }
                 if (parsed.isEmpty()) {
-                    val preview = text.take(180).replace("\n", " ")
-                    throw IllegalStateException("Адресът отговори, но не намерих M3U канали. Получено: $preview")
+                    throw IllegalStateException("Не бяха намерени канали. Провери адреса или Xtream данните.")
                 }
                 android.os.Handler(context.mainLooper).post {
                     channels = parsed
@@ -267,7 +266,6 @@ private fun XtremeHome() {
             dismissButton = { TextButton(onClick = { showAdd = false }) { Text("Отказ") } }
         )
     }
-}
 
     if (showAddXtream) {
         var name by remember { mutableStateOf("") }
