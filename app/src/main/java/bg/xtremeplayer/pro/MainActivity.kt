@@ -44,7 +44,7 @@ import androidx.media3.ui.PlayerView
 import java.net.HttpURLConnection
 import java.net.URL
 
-private data class Playlist(val id: String, val name: String, val url: String)
+private data class Playlist(val id: String, val name: String, val url: String, val type: String = "m3u", val username: String = "", val password: String = "")
 private data class Channel(val name: String, val group: String, val url: String)
 
 class MainActivity : ComponentActivity() {
@@ -59,6 +59,7 @@ private fun XtremeHome() {
     val context = LocalContext.current
     val playlists = remember { mutableStateListOf<Playlist>() }
     var showAdd by remember { mutableStateOf(false) }
+    var showAddXtream by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Playlist?>(null) }
     var channels by remember { mutableStateOf<List<Channel>>(emptyList()) }
     var playingChannel by remember { mutableStateOf<Channel?>(null) }
@@ -90,7 +91,7 @@ private fun XtremeHome() {
     fun savePlaylists() {
         val array = JSONArray()
         playlists.forEach { p ->
-            array.put(JSONObject().put("id", p.id).put("name", p.name).put("url", p.url))
+            array.put(JSONObject().put("id", p.id).put("name", p.name).put("url", p.url).put("type", p.type).put("username", p.username).put("password", p.password))
         }
         context.getSharedPreferences("xtreme_player", 0).edit()
             .putString("playlists", array.toString()).apply()
@@ -101,8 +102,10 @@ private fun XtremeHome() {
         status = "Зареждане: ${playlist.name}…"
         Thread {
             try {
-                val (text, finalUrl) = downloadM3u(playlist.url)
-                val parsed = parseM3u(text, finalUrl)
+                val parsed = if (playlist.type == "xtream") fetchXtreamChannels(playlist.url, playlist.username, playlist.password) else {
+                    val (text, finalUrl) = downloadM3u(playlist.url)
+                    parseM3u(text, finalUrl)
+                }
                 if (parsed.isEmpty()) {
                     val preview = text.take(180).replace("\n", " ")
                     throw IllegalStateException("Адресът отговори, но не намерих M3U канали. Получено: $preview")
@@ -128,7 +131,7 @@ private fun XtremeHome() {
             val array = JSONArray(raw)
             for (i in 0 until array.length()) {
                 val o = array.getJSONObject(i)
-                playlists.add(Playlist(o.getString("id"), o.getString("name"), o.getString("url")))
+                playlists.add(Playlist(o.getString("id"), o.getString("name"), o.getString("url"), o.optString("type", "m3u"), o.optString("username", ""), o.optString("password", "")))
             }
         } catch (_: Exception) { }
         playlists.toList().forEach { refresh(it, false) }
@@ -144,7 +147,10 @@ private fun XtremeHome() {
                 if (selected == null) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Плейлисти", color = Color.White, style = MaterialTheme.typography.titleLarge)
-                        Button(onClick = { showAdd = true }) { Text("＋ Добави") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Button(onClick = { showAdd = true }) { Text("＋ M3U") }
+                            Button(onClick = { showAddXtream = true }) { Text("＋ Xtream") }
+                        }
                     }
                     Spacer(Modifier.height(12.dp))
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -156,7 +162,7 @@ private fun XtremeHome() {
                                 Column(Modifier.padding(16.dp)) {
                                     Text(playlist.name, color = Color.White, style = MaterialTheme.typography.titleMedium)
                                     Spacer(Modifier.height(4.dp))
-                                    Text("M3U / M3U8 • докоснете за зареждане", color = Color(0xFFB8C2D9))
+                                    Text(if (playlist.type == "xtream") "Xtream Codes • докоснете за зареждане" else "M3U / M3U8 • докоснете за зареждане", color = Color(0xFFB8C2D9))
                                     TextButton(onClick = {
                                         playlists.remove(playlist)
                                         savePlaylists()
@@ -260,6 +266,89 @@ private fun XtremeHome() {
             },
             dismissButton = { TextButton(onClick = { showAdd = false }) { Text("Отказ") } }
         )
+    }
+}
+
+    if (showAddXtream) {
+        var name by remember { mutableStateOf("") }
+        var server by remember { mutableStateOf("") }
+        var username by remember { mutableStateOf("") }
+        var password by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddXtream = false },
+            title = { Text("Добави Xtream Codes") },
+            text = {
+                Column {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Име на плейлистата") }, singleLine = true)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(value = server, onValueChange = { server = it }, label = { Text("Адрес на сървъра (http:// или https://)") }, singleLine = true)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("Потребителско име") }, singleLine = true)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Парола") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val cleanServer = server.trim().trimEnd('/')
+                    if ((cleanServer.startsWith("http://") || cleanServer.startsWith("https://")) && username.isNotBlank() && password.isNotBlank()) {
+                        val p = Playlist(java.util.UUID.randomUUID().toString(),
+                            name.trim().ifBlank { "Xtream ${playlists.size + 1}" }, cleanServer, "xtream", username.trim(), password.trim())
+                        playlists.add(p)
+                        savePlaylists()
+                        showAddXtream = false
+                        refresh(p, true)
+                    }
+                }) { Text("Вход и зареждане") }
+            },
+            dismissButton = { TextButton(onClick = { showAddXtream = false }) { Text("Отказ") } }
+        )
+    }
+
+private fun fetchXtreamChannels(server: String, username: String, password: String): List<Channel> {
+    fun enc(value: String) = java.net.URLEncoder.encode(value, "UTF-8")
+    val base = server.trimEnd('/')
+    val authUrl = "$base/player_api.php?username=${enc(username)}&password=${enc(password)}"
+    val auth = JSONObject(httpGetText(authUrl))
+    if (auth.optJSONObject("user_info")?.optString("auth") == "0") {
+        throw IllegalStateException("Невалидно потребителско име или парола.")
+    }
+    val apiUrl = "$base/player_api.php?username=${enc(username)}&password=${enc(password)}&action=get_live_streams"
+    val streams = org.json.JSONArray(httpGetText(apiUrl))
+    val categoriesUrl = "$base/player_api.php?username=${enc(username)}&password=${enc(password)}&action=get_live_categories"
+    val categories = org.json.JSONArray(httpGetText(categoriesUrl))
+    val categoryNames = mutableMapOf<String, String>()
+    for (i in 0 until categories.length()) {
+        val item = categories.optJSONObject(i) ?: continue
+        categoryNames[item.optString("category_id")] = item.optString("category_name", "Без категория")
+    }
+    val result = mutableListOf<Channel>()
+    for (i in 0 until streams.length()) {
+        val item = streams.optJSONObject(i) ?: continue
+        val streamId = item.optString("stream_id")
+        if (streamId.isBlank()) continue
+        val extension = item.optString("container_extension").ifBlank { "ts" }
+        val streamUrl = "$base/live/${enc(username)}/${enc(password)}/$streamId.$extension"
+        val categoryId = item.optString("category_id")
+        result.add(Channel(item.optString("name", "Канал $streamId"), categoryNames[categoryId] ?: "Без категория", streamUrl))
+    }
+    return result
+}
+
+private fun httpGetText(address: String): String {
+    val connection = (URL(address).openConnection() as HttpURLConnection).apply {
+        connectTimeout = 20000
+        readTimeout = 30000
+        instanceFollowRedirects = true
+        setRequestProperty("User-Agent", "VLC/3.0.20 LibVLC/3.0.20")
+        setRequestProperty("Accept", "application/json, */*")
+    }
+    try {
+        val code = connection.responseCode
+        if (code !in 200..299) throw IllegalStateException("HTTP $code ${connection.responseMessage}")
+        return connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+    } finally {
+        connection.disconnect()
     }
 }
 
