@@ -1,9 +1,11 @@
 package bg.xtremeplayer.pro
 
 import android.os.Bundle
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,6 +32,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -50,6 +56,8 @@ private fun XtremeHome() {
     var showAdd by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Playlist?>(null) }
     var channels by remember { mutableStateOf<List<Channel>>(emptyList()) }
+    var playingChannel by remember { mutableStateOf<Channel?>(null) }
+    var playbackError by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("Готов за добавяне на плейлиста") }
     var loading by remember { mutableStateOf(false) }
 
@@ -137,6 +145,33 @@ private fun XtremeHome() {
                         TextButton(onClick = { selected = null; channels = emptyList() }) { Text("Назад") }
                     }
                     Text("${channels.size} канала", color = Color(0xFFB8C2D9))
+                    playingChannel?.let { channel ->
+                        Spacer(Modifier.height(10.dp))
+                        Text("Сега се възпроизвежда: ${channel.name}", color = Color.White)
+                        AndroidView(
+                            modifier = Modifier.fillMaxWidth().height(220.dp),
+                            factory = { viewContext ->
+                                PlayerView(viewContext).apply { useController = true }
+                            },
+                            update = { view ->
+                                val exo = ExoPlayer.Builder(view.context).build()
+                                view.player?.release()
+                                view.player = exo
+                                exo.setMediaItem(MediaItem.fromUri(Uri.parse(channel.url)))
+                                exo.addListener(object : Player.Listener {
+                                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                                        playbackError = "Грешка при възпроизвеждане: ${error.errorCodeName} — ${error.message.orEmpty()}"
+                                    }
+                                    override fun onPlaybackStateChanged(state: Int) {
+                                        if (state == Player.STATE_READY) playbackError = ""
+                                    }
+                                })
+                                exo.prepare()
+                                exo.playWhenReady = true
+                            }
+                        )
+                        if (playbackError.isNotBlank()) Text(playbackError, color = Color(0xFFFF8A80))
+                    }
                     Spacer(Modifier.height(10.dp))
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         val grouped = channels.groupBy { it.group.ifBlank { "Без категория" } }
@@ -147,7 +182,7 @@ private fun XtremeHome() {
                             }
                             items(entries) { channel ->
                                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF18233B)),
-                                    modifier = Modifier.fillMaxWidth()) {
+                                    modifier = Modifier.fillMaxWidth().clickable { playingChannel = channel; playbackError = "" }) {
                                     Text(channel.name, color = Color.White, modifier = Modifier.padding(12.dp))
                                 }
                             }
@@ -243,7 +278,7 @@ private fun parseM3u(content: String, baseUrl: URL): List<Channel> {
                 try {
                     val resolved = URL(baseUrl, streamAddress).toString()
                     if (resolved.startsWith("http://") || resolved.startsWith("https://")) {
-                        result.add(Channel(pendingName.ifBlank { streamAddress }, pendingGroup, line))
+                        result.add(Channel(pendingName.ifBlank { streamAddress }, pendingGroup, resolved))
                         pendingName = ""
                         pendingGroup = ""
                     }
