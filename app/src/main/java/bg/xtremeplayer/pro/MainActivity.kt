@@ -146,29 +146,27 @@ private fun XtremeHome() {
                     }
                     Text("${channels.size} канала", color = Color(0xFFB8C2D9))
                     playingChannel?.let { channel ->
+                        val exo = remember(channel.url) { ExoPlayer.Builder(context).build() }
+                        DisposableEffect(exo) {
+                            exo.setMediaItem(MediaItem.fromUri(Uri.parse(channel.url)))
+                            exo.addListener(object : Player.Listener {
+                                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                                    playbackError = "Грешка при възпроизвеждане: ${error.errorCodeName} — ${error.message.orEmpty()}"
+                                }
+                                override fun onPlaybackStateChanged(state: Int) {
+                                    if (state == Player.STATE_READY) playbackError = ""
+                                }
+                            })
+                            exo.prepare()
+                            exo.playWhenReady = true
+                            onDispose { exo.release() }
+                        }
                         Spacer(Modifier.height(10.dp))
                         Text("Сега се възпроизвежда: ${channel.name}", color = Color.White)
                         AndroidView(
                             modifier = Modifier.fillMaxWidth().height(220.dp),
-                            factory = { viewContext ->
-                                PlayerView(viewContext).apply { useController = true }
-                            },
-                            update = { view ->
-                                val exo = ExoPlayer.Builder(view.context).build()
-                                view.player?.release()
-                                view.player = exo
-                                exo.setMediaItem(MediaItem.fromUri(Uri.parse(channel.url)))
-                                exo.addListener(object : Player.Listener {
-                                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                                        playbackError = "Грешка при възпроизвеждане: ${error.errorCodeName} — ${error.message.orEmpty()}"
-                                    }
-                                    override fun onPlaybackStateChanged(state: Int) {
-                                        if (state == Player.STATE_READY) playbackError = ""
-                                    }
-                                })
-                                exo.prepare()
-                                exo.playWhenReady = true
-                            }
+                            factory = { viewContext -> PlayerView(viewContext).apply { useController = true; player = exo } },
+                            update = { it.player = exo }
                         )
                         if (playbackError.isNotBlank()) Text(playbackError, color = Color(0xFFFF8A80))
                     }
