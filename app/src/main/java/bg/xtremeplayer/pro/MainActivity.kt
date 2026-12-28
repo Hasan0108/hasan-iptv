@@ -66,25 +66,42 @@ private fun XtremeHome() {
         loading = true
         status = "Зареждане: ${playlist.name}…"
         Thread {
+            var connection: HttpURLConnection? = null
             try {
-                val connection = URL(playlist.url).openConnection() as HttpURLConnection
-                connection.connectTimeout = 15000
-                connection.readTimeout = 25000
-                connection.setRequestProperty("User-Agent", "XtremePlayerPro/1.0")
+                connection = (URL(playlist.url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 20000
+                    readTimeout = 30000
+                    instanceFollowRedirects = true
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", "VLC/3.0.20 LibVLC/3.0.20")
+                    setRequestProperty("Accept", "*/*")
+                    setRequestProperty("Accept-Encoding", "identity")
+                }
+                val code = connection.responseCode
+                if (code !in 200..299) {
+                    val detail = connection.errorStream?.bufferedReader()?.use { it.readText() }?.take(250).orEmpty()
+                    throw IllegalStateException("HTTP $code ${connection.responseMessage}. ${detail}")
+                }
                 val text = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                connection.disconnect()
-                val parsed = parseM3u(text)
+                    .removePrefix("\uFEFF")
+                val parsed = parseM3u(text, URL(playlist.url))
+                if (parsed.isEmpty()) {
+                    val preview = text.take(180).replace("\n", " ")
+                    throw IllegalStateException("Адресът отговори, но не намерих M3U канали. Получено: $preview")
+                }
                 android.os.Handler(context.mainLooper).post {
                     channels = parsed
                     loading = false
-                    status = "Заредени канали: ${parsed.size}"
+                    status = "Успешно: заредени ${parsed.size} канала"
                     if (openAfter) selected = playlist
                 }
             } catch (e: Exception) {
                 android.os.Handler(context.mainLooper).post {
                     loading = false
-                    status = "Грешка при зареждане: ${e.message ?: "проверете адреса"}"
+                    status = "Неуспешно зареждане: ${e.message ?: e.javaClass.simpleName}"
                 }
+            } finally {
+                connection?.disconnect()
             }
         }.start()
     }
@@ -192,28 +209,29 @@ private fun XtremeHome() {
     }
 }
 
-private fun parseM3u(content: String): List<Channel> {
+private fun parseM3u(content: String, baseUrl: URL): List<Channel> {
     val result = mutableListOf<Channel>()
     var pendingName = ""
     var pendingGroup = ""
     content.lineSequence().forEach { raw ->
-        val line = raw.trim()
+        val line = raw.trim().removePrefix("\uFEFF")
         if (line.startsWith("#EXTINF", ignoreCase = true)) {
-            val comma = line.lastIndexOf(',')
-            pendingName = if (comma >= 0) line.substring(comma + 1).trim() else "Канал"
-            val groupStart = line.indexOf("group-title=", ignoreCase = true)
-            pendingGroup = if (groupStart >= 0) {
-                val valueStart = groupStart + "group-title=".length
-                if (line.getOrNull(valueStart) == '"') {
-                    val end = line.indexOf('"', valueStart + 1)
-                    if (end > valueStart) line.substring(valueStart + 1, end).trim() else ""
-                } else ""
-            } else ""
-        } else if (line.isNotEmpty() && !line.startsWith("#") &&
-            (line.startsWith("http://") || line.startsWith("https://"))) {
-            result.add(Channel(pendingName.ifBlank { line }, pendingGroup, line))
-            pendingName = ""
-            pendingGroup = ""
+            val comma = line.indexOf(',')
+            pendingName = if (comma >= 0) line.substring(comma + 1).trim().ifBlank { "Канал" } else "Канал"
+            val groupMatch = Regex("""group-title\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^,\\s]*))""", RegexOption.IGNORE_CASE).find(line)
+            pendingGroup = groupMatch?.let { it.groups[1]?.value ?: it.groups[2]?.value ?: it.groups[3]?.value.orEmpty() }.orEmpty().trim()
+        } else if (line.isNotEmpty() && !line.startsWith("#")) {
+            val streamAddress = line.substringBefore('|').trim()
+            if (streamAddress.isNotEmpty()) {
+                try {
+                    val resolved = URL(baseUrl, streamAddress).toString()
+                    if (resolved.startsWith("http://") || resolved.startsWith("https://")) {
+                        result.add(Channel(pendingName.ifBlank { streamAddress }, pendingGroup, line))
+                        pendingName = ""
+                        pendingGroup = ""
+                    }
+                } catch (_: Exception) { }
+            }
         }
     }
     return result
