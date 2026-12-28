@@ -66,25 +66,9 @@ private fun XtremeHome() {
         loading = true
         status = "Зареждане: ${playlist.name}…"
         Thread {
-            var connection: HttpURLConnection? = null
             try {
-                connection = (URL(playlist.url).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 20000
-                    readTimeout = 30000
-                    instanceFollowRedirects = true
-                    requestMethod = "GET"
-                    setRequestProperty("User-Agent", "VLC/3.0.20 LibVLC/3.0.20")
-                    setRequestProperty("Accept", "*/*")
-                    setRequestProperty("Accept-Encoding", "identity")
-                }
-                val code = connection.responseCode
-                if (code !in 200..299) {
-                    val detail = connection.errorStream?.bufferedReader()?.use { it.readText() }?.take(250).orEmpty()
-                    throw IllegalStateException("HTTP $code ${connection.responseMessage}. ${detail}")
-                }
-                val text = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    .removePrefix("\uFEFF")
-                val parsed = parseM3u(text, URL(playlist.url))
+                val (text, finalUrl) = downloadM3u(playlist.url)
+                val parsed = parseM3u(text, finalUrl)
                 if (parsed.isEmpty()) {
                     val preview = text.take(180).replace("\n", " ")
                     throw IllegalStateException("Адресът отговори, но не намерих M3U канали. Получено: $preview")
@@ -100,8 +84,6 @@ private fun XtremeHome() {
                     loading = false
                     status = "Неуспешно зареждане: ${e.message ?: e.javaClass.simpleName}"
                 }
-            } finally {
-                connection?.disconnect()
             }
         }.start()
     }
@@ -207,6 +189,41 @@ private fun XtremeHome() {
             dismissButton = { TextButton(onClick = { showAdd = false }) { Text("Отказ") } }
         )
     }
+}
+
+
+private fun downloadM3u(startUrl: String): Pair<String, URL> {
+    var current = URL(startUrl)
+    repeat(10) { redirect ->
+        val connection = (current.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20000
+            readTimeout = 30000
+            instanceFollowRedirects = false
+            requestMethod = "GET"
+            setRequestProperty("User-Agent", "VLC/3.0.20 LibVLC/3.0.20")
+            setRequestProperty("Accept", "*/*")
+            setRequestProperty("Accept-Encoding", "identity")
+        }
+        try {
+            val code = connection.responseCode
+            if (code in 300..399) {
+                val location = connection.getHeaderField("Location")
+                    ?: throw IllegalStateException("HTTP $code: липсва Location за пренасочване")
+                current = URL(current, location)
+                return@repeat
+            }
+            if (code !in 200..299) {
+                val detail = connection.errorStream?.bufferedReader()?.use { it.readText() }?.take(250).orEmpty()
+                throw IllegalStateException("HTTP $code ${connection.responseMessage}. ${detail}")
+            }
+            val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                .removePrefix("\uFEFF")
+            return body to current
+        } finally {
+            connection.disconnect()
+        }
+    }
+    throw IllegalStateException("Твърде много HTTP пренасочвания (301/302). Провери краткия M3U адрес.")
 }
 
 private fun parseM3u(content: String, baseUrl: URL): List<Channel> {
