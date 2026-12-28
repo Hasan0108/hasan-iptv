@@ -3,7 +3,7 @@ package bg.xtremeplayer.pro
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,18 +14,27 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 
-private data class Playlist(val name: String, val detail: String)
+private data class Playlist(val id: String, val name: String, val url: String)
+private data class Channel(val name: String, val group: String, val url: String)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,61 +45,170 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun XtremeHome() {
-    val playlists = listOf(
-        Playlist("Моя плейлиста", "Xtream Codes или M3U • още няма добавени канали")
-    )
+    val context = LocalContext.current
+    val playlists = remember { mutableStateListOf<Playlist>() }
+    var showAdd by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf<Playlist?>(null) }
+    var channels by remember { mutableStateOf<List<Channel>>(emptyList()) }
+    var status by remember { mutableStateOf("Готов за добавяне на плейлиста") }
+    var loading by remember { mutableStateOf(false) }
+
+    fun savePlaylists() {
+        val array = JSONArray()
+        playlists.forEach { p ->
+            array.put(JSONObject().put("id", p.id).put("name", p.name).put("url", p.url))
+        }
+        context.getSharedPreferences("xtreme_player", 0).edit()
+            .putString("playlists", array.toString()).apply()
+    }
+
+    fun refresh(playlist: Playlist, openAfter: Boolean) {
+        loading = true
+        status = "Зареждане: ${playlist.name}…"
+        Thread {
+            try {
+                val connection = URL(playlist.url).openConnection() as HttpURLConnection
+                connection.connectTimeout = 15000
+                connection.readTimeout = 25000
+                connection.setRequestProperty("User-Agent", "XtremePlayerPro/1.0")
+                val text = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                connection.disconnect()
+                val parsed = parseM3u(text)
+                android.os.Handler(context.mainLooper).post {
+                    channels = parsed
+                    loading = false
+                    status = "Заредени канали: ${parsed.size}"
+                    if (openAfter) selected = playlist
+                }
+            } catch (e: Exception) {
+                android.os.Handler(context.mainLooper).post {
+                    loading = false
+                    status = "Грешка при зареждане: ${e.message ?: "проверете адреса"}"
+                }
+            }
+        }.start()
+    }
+
+    LaunchedEffect(Unit) {
+        val raw = context.getSharedPreferences("xtreme_player", 0).getString("playlists", "[]")
+        try {
+            val array = JSONArray(raw)
+            for (i in 0 until array.length()) {
+                val o = array.getJSONObject(i)
+                playlists.add(Playlist(o.getString("id"), o.getString("name"), o.getString("url")))
+            }
+        } catch (_: Exception) { }
+        playlists.toList().forEach { refresh(it, false) }
+    }
 
     MaterialTheme {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = Color(0xFF0B1020)
-        ) {
+        Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF0B1020)) {
             Column(Modifier.padding(20.dp)) {
-                Text(
-                    text = "XTREME PLAYER PRO",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = Color.White
-                )
+                Text("XTREME PLAYER PRO", style = MaterialTheme.typography.headlineSmall, color = Color.White)
                 Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "Вашите плейлисти — всяка отделно",
-                    color = Color(0xFFB8C2D9)
-                )
-                Spacer(Modifier.height(22.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Плейлисти", color = Color.White,
-                        style = MaterialTheme.typography.titleLarge)
-                    Button(onClick = { /* Playlist form will be added next */ }) {
-                        Text("＋ Добави")
+                Text("Вашите плейлисти — всяка отделно", color = Color(0xFFB8C2D9))
+                Spacer(Modifier.height(20.dp))
+                if (selected == null) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Плейлисти", color = Color.White, style = MaterialTheme.typography.titleLarge)
+                        Button(onClick = { showAdd = true }) { Text("＋ Добави") }
                     }
-                }
-                Spacer(Modifier.height(12.dp))
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(playlists) { playlist ->
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = Color(0xFF18233B)
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(Modifier.padding(16.dp)) {
-                                Text(playlist.name, color = Color.White,
-                                    style = MaterialTheme.typography.titleMedium)
-                                Spacer(Modifier.height(4.dp))
-                                Text(playlist.detail, color = Color(0xFFB8C2D9))
+                    Spacer(Modifier.height(12.dp))
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(playlists, key = { it.id }) { playlist ->
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFF18233B)),
+                                modifier = Modifier.fillMaxWidth().clickable { refresh(playlist, true) }
+                            ) {
+                                Column(Modifier.padding(16.dp)) {
+                                    Text(playlist.name, color = Color.White, style = MaterialTheme.typography.titleMedium)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text("M3U / M3U8 • докоснете за зареждане", color = Color(0xFFB8C2D9))
+                                    TextButton(onClick = {
+                                        playlists.remove(playlist)
+                                        savePlaylists()
+                                    }) { Text("Изтрий плейлистата") }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(selected!!.name, color = Color.White, style = MaterialTheme.typography.titleLarge)
+                        TextButton(onClick = { selected = null; channels = emptyList() }) { Text("Назад") }
+                    }
+                    Text("${channels.size} канала", color = Color(0xFFB8C2D9))
+                    Spacer(Modifier.height(10.dp))
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val grouped = channels.groupBy { it.group.ifBlank { "Без категория" } }
+                        grouped.forEach { (group, entries) ->
+                            item(key = "group_$group") {
+                                Text(group, color = Color(0xFF72B7FF), style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+                            }
+                            items(entries) { channel ->
+                                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF18233B)),
+                                    modifier = Modifier.fillMaxWidth()) {
+                                    Text(channel.name, color = Color.White, modifier = Modifier.padding(12.dp))
+                                }
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(18.dp))
-                Text(
-                    text = "Следва: вход с Xtream Codes и M3U, държави и канали.",
-                    color = Color(0xFF8FA3C7)
-                )
+                Spacer(Modifier.height(12.dp))
+                Text(if (loading) "Зареждане…" else status, color = Color(0xFF8FA3C7))
             }
         }
     }
+
+    if (showAdd) {
+        var name by remember { mutableStateOf("") }
+        var url by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAdd = false },
+            title = { Text("Добави M3U плейлиста") },
+            text = {
+                Column {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Име") }, singleLine = true)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("M3U / M3U8 URL") })
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val cleanUrl = url.trim()
+                    if (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) {
+                        val p = Playlist(java.util.UUID.randomUUID().toString(),
+                            name.trim().ifBlank { "Моя плейлиста ${playlists.size + 1}" }, cleanUrl)
+                        playlists.add(p)
+                        savePlaylists()
+                        showAdd = false
+                        refresh(p, true)
+                    }
+                }) { Text("Добави и зареди") }
+            },
+            dismissButton = { TextButton(onClick = { showAdd = false }) { Text("Отказ") } }
+        )
+    }
+}
+
+private fun parseM3u(content: String): List<Channel> {
+    val result = mutableListOf<Channel>()
+    var pendingName = ""
+    var pendingGroup = ""
+    content.lineSequence().forEach { raw ->
+        val line = raw.trim()
+        if (line.startsWith("#EXTINF", ignoreCase = true)) {
+            val comma = line.lastIndexOf(',')
+            pendingName = if (comma >= 0) line.substring(comma + 1).trim() else "Канал"
+            val groupMatch = Regex("""group-title="([^"]*)"""").find(line)
+            pendingGroup = groupMatch?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        } else if (line.isNotEmpty() && !line.startsWith("#") &&
+            (line.startsWith("http://") || line.startsWith("https://"))) {
+            result.add(Channel(pendingName.ifBlank { line }, pendingGroup, line))
+            pendingName = ""
+            pendingGroup = ""
+        }
+    }
+    return result
 }
