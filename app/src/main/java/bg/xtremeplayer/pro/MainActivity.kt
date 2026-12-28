@@ -43,9 +43,15 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import java.net.HttpURLConnection
 import java.net.URL
+import java.io.StringReader
+import java.text.SimpleDateFormat
+import java.util.Locale
+import org.xmlpull.v1.XmlPullParser
+import android.util.Xml
 
-private data class Playlist(val id: String, val name: String, val url: String, val type: String = "m3u", val username: String = "", val password: String = "")
-private data class Channel(val name: String, val group: String, val url: String)
+private data class Playlist(val id: String, val name: String, val url: String, val type: String = "m3u", val username: String = "", val password: String = "", val epgUrl: String = "")
+private data class Channel(val name: String, val group: String, val url: String, val epgId: String = "")
+private data class EpgProgram(val channelId: String, val title: String, val start: Long, val stop: Long)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,6 +70,8 @@ private fun XtremeHome() {
     var channels by remember { mutableStateOf<List<Channel>>(emptyList()) }
     var playingChannel by remember { mutableStateOf<Channel?>(null) }
     var playbackError by remember { mutableStateOf("") }
+    var epgPrograms by remember { mutableStateOf<List<EpgProgram>>(emptyList()) }
+    var epgStatus by remember { mutableStateOf("EPG не е заредена") }
     var isFullscreen by remember { mutableStateOf(false) }
     val favorites = remember { mutableStateListOf<String>() }
     var showFavoritesOnly by remember { mutableStateOf(false) }
@@ -93,7 +101,7 @@ private fun XtremeHome() {
     fun savePlaylists() {
         val array = JSONArray()
         playlists.forEach { p ->
-            array.put(JSONObject().put("id", p.id).put("name", p.name).put("url", p.url).put("type", p.type).put("username", p.username).put("password", p.password))
+            array.put(JSONObject().put("id", p.id).put("name", p.name).put("url", p.url).put("type", p.type).put("username", p.username).put("password", p.password).put("epgUrl", p.epgUrl))
         }
         context.getSharedPreferences("xtreme_player", 0).edit()
             .putString("playlists", array.toString()).apply()
@@ -108,11 +116,14 @@ private fun XtremeHome() {
                     val (text, finalUrl) = downloadM3u(playlist.url)
                     parseM3u(text, finalUrl)
                 }
+                val guide = if (playlist.epgUrl.isNotBlank()) parseXmlTv(httpGetText(playlist.epgUrl)) else emptyList()
                 if (parsed.isEmpty()) {
                     throw IllegalStateException("Не бяха намерени канали. Провери адреса или Xtream данните.")
                 }
                 android.os.Handler(context.mainLooper).post {
                     channels = parsed
+                    epgPrograms = guide
+                    epgStatus = if (playlist.epgUrl.isBlank()) "EPG: добави XMLTV адрес към плейлистата" else "EPG: заредени ${guide.size} предавания"
                     loading = false
                     status = "Успешно: заредени ${parsed.size} канала"
                     if (openAfter) selected = playlist
@@ -132,7 +143,7 @@ private fun XtremeHome() {
             val array = JSONArray(raw)
             for (i in 0 until array.length()) {
                 val o = array.getJSONObject(i)
-                playlists.add(Playlist(o.getString("id"), o.getString("name"), o.getString("url"), o.optString("type", "m3u"), o.optString("username", ""), o.optString("password", "")))
+                playlists.add(Playlist(o.getString("id"), o.getString("name"), o.getString("url"), o.optString("type", "m3u"), o.optString("username", ""), o.optString("password", ""), o.optString("epgUrl", "")))
             }
         } catch (_: Exception) { }
         val savedFavorites = context.getSharedPreferences("xtreme_player", 0).getStringSet("favorites", emptySet()).orEmpty()
@@ -180,7 +191,7 @@ private fun XtremeHome() {
                         TextButton(onClick = { selected = null; channels = emptyList() }) { Text("Назад") }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("${channels.size} канала", color = Color(0xFFB8C2D9))
+                        Column { Text("${channels.size} канала", color = Color(0xFFB8C2D9)); Text(epgStatus, color = Color(0xFF8FA3C7), style = MaterialTheme.typography.bodySmall) }
                         TextButton(onClick = { showFavoritesOnly = !showFavoritesOnly }) {
                             Text(if (showFavoritesOnly) "Всички канали" else "★ Любими")
                         }
@@ -203,6 +214,12 @@ private fun XtremeHome() {
                         }
                         Spacer(Modifier.height(10.dp))
                         Text("Сега се възпроизвежда: ${channel.name}", color = Color.White)
+                        val now = System.currentTimeMillis()
+                        val guide = epgPrograms.filter { (it.channelId == channel.epgId || it.channelId.equals(channel.name, true)) && it.stop > now }.sortedBy { it.start }
+                        val currentProgram = guide.firstOrNull { it.start <= now && it.stop > now }
+                        val nextProgram = guide.firstOrNull { it.start > now }
+                        Text("Сега: ${currentProgram?.title ?: "Няма информация"}", color = Color(0xFFB8C2D9))
+                        Text("Следва: ${nextProgram?.title ?: "Няма информация"}", color = Color(0xFFB8C2D9))
                         AndroidView(
                             modifier = Modifier.fillMaxWidth().height(220.dp),
                             factory = { viewContext -> PlayerView(viewContext).apply { useController = true; player = exo } },
@@ -256,6 +273,7 @@ private fun XtremeHome() {
     if (showAdd) {
         var name by remember { mutableStateOf("") }
         var url by remember { mutableStateOf("") }
+        var epgUrl by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showAdd = false },
             title = { Text("Добави M3U плейлиста") },
@@ -264,6 +282,8 @@ private fun XtremeHome() {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Име") }, singleLine = true)
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("M3U / M3U8 URL") })
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(value = epgUrl, onValueChange = { epgUrl = it }, label = { Text("XMLTV / EPG URL (по желание)") })
                 }
             },
             confirmButton = {
@@ -271,7 +291,7 @@ private fun XtremeHome() {
                     val cleanUrl = url.trim()
                     if (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) {
                         val p = Playlist(java.util.UUID.randomUUID().toString(),
-                            name.trim().ifBlank { "Моя плейлиста ${playlists.size + 1}" }, cleanUrl)
+                            name.trim().ifBlank { "Моя плейлиста ${playlists.size + 1}" }, cleanUrl, epgUrl = epgUrl.trim())
                         playlists.add(p)
                         savePlaylists()
                         showAdd = false
@@ -288,6 +308,7 @@ private fun XtremeHome() {
         var server by remember { mutableStateOf("") }
         var username by remember { mutableStateOf("") }
         var password by remember { mutableStateOf("") }
+        var epgUrl by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showAddXtream = false },
             title = { Text("Добави Xtream Codes") },
@@ -300,6 +321,8 @@ private fun XtremeHome() {
                     OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("Потребителско име") }, singleLine = true)
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Парола") }, singleLine = true)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(value = epgUrl, onValueChange = { epgUrl = it }, label = { Text("XMLTV / EPG URL (по желание)") })
                 }
             },
             confirmButton = {
@@ -307,7 +330,7 @@ private fun XtremeHome() {
                     val cleanServer = server.trim().trimEnd('/')
                     if ((cleanServer.startsWith("http://") || cleanServer.startsWith("https://")) && username.isNotBlank() && password.isNotBlank()) {
                         val p = Playlist(java.util.UUID.randomUUID().toString(),
-                            name.trim().ifBlank { "Xtream ${playlists.size + 1}" }, cleanServer, "xtream", username.trim(), password.trim())
+                            name.trim().ifBlank { "Xtream ${playlists.size + 1}" }, cleanServer, "xtream", username.trim(), password.trim(), epgUrl.trim())
                         playlists.add(p)
                         savePlaylists()
                         showAddXtream = false
@@ -319,6 +342,45 @@ private fun XtremeHome() {
         )
     }
 
+}
+
+private fun parseXmlTv(xml: String): List<EpgProgram> {
+    val result = mutableListOf<EpgProgram>()
+    val parser = Xml.newPullParser()
+    parser.setInput(StringReader(xml))
+    var event = parser.eventType
+    while (event != XmlPullParser.END_DOCUMENT) {
+        if (event == XmlPullParser.START_TAG && parser.name == "programme") {
+            val channelId = parser.getAttributeValue(null, "channel").orEmpty()
+            val start = parseXmlTvDate(parser.getAttributeValue(null, "start").orEmpty())
+            val stop = parseXmlTvDate(parser.getAttributeValue(null, "stop").orEmpty())
+            var title = ""
+            var depth = 1
+            while (depth > 0) {
+                event = parser.next()
+                if (event == XmlPullParser.START_TAG) {
+                    depth++
+                    if (parser.name == "title" && title.isBlank()) title = parser.nextText().trim()
+                } else if (event == XmlPullParser.END_TAG) depth--
+                if (event == XmlPullParser.END_DOCUMENT) break
+            }
+            if (channelId.isNotBlank() && title.isNotBlank() && start > 0L && stop > start) result.add(EpgProgram(channelId, title, start, stop))
+        }
+        event = parser.next()
+    }
+    return result
+}
+
+private fun parseXmlTvDate(value: String): Long {
+    if (value.isBlank()) return 0L
+    for (pattern in listOf("yyyyMMddHHmmss Z", "yyyyMMddHHmmss")) {
+        try {
+            val format = SimpleDateFormat(pattern, Locale.US)
+            format.isLenient = false
+            return format.parse(value.trim())?.time ?: 0L
+        } catch (_: Exception) { }
+    }
+    return 0L
 }
 
 private fun displayGroup(raw: String): String {
@@ -354,7 +416,7 @@ private fun fetchXtreamChannels(server: String, username: String, password: Stri
         val extension = item.optString("container_extension").ifBlank { "ts" }
         val streamUrl = "$base/live/${enc(username)}/${enc(password)}/$streamId.$extension"
         val categoryId = item.optString("category_id")
-        result.add(Channel(item.optString("name", "Канал $streamId"), categoryNames[categoryId] ?: "Без категория", streamUrl))
+        result.add(Channel(item.optString("name", "Канал $streamId"), categoryNames[categoryId] ?: "Без категория", streamUrl, item.optString("epg_channel_id", item.optString("name"))))
     }
     return result
 }
@@ -415,6 +477,7 @@ private fun parseM3u(content: String, baseUrl: URL): List<Channel> {
     val result = mutableListOf<Channel>()
     var pendingName = ""
     var pendingGroup = ""
+    var pendingEpgId = ""
     content.lineSequence().forEach { raw ->
         val line = raw.trim().removePrefix("\uFEFF")
         if (line.startsWith("#EXTINF", ignoreCase = true)) {
@@ -422,15 +485,18 @@ private fun parseM3u(content: String, baseUrl: URL): List<Channel> {
             pendingName = if (comma >= 0) line.substring(comma + 1).trim().ifBlank { "Канал" } else "Канал"
             val groupMatch = Regex("""group-title\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,\s]*))""", RegexOption.IGNORE_CASE).find(line)
             pendingGroup = groupMatch?.let { it.groups[1]?.value ?: it.groups[2]?.value ?: it.groups[3]?.value.orEmpty() }.orEmpty().trim()
+            val epgMatch = Regex("""tvg-id\s*=\s*"([^"]*)"""", RegexOption.IGNORE_CASE).find(line)
+            pendingEpgId = epgMatch?.groups?.get(1)?.value.orEmpty().ifBlank { pendingName }
         } else if (line.isNotEmpty() && !line.startsWith("#")) {
             val streamAddress = line.substringBefore('|').trim()
             if (streamAddress.isNotEmpty()) {
                 try {
                     val resolved = URL(baseUrl, streamAddress).toString()
                     if (resolved.startsWith("http://") || resolved.startsWith("https://")) {
-                        result.add(Channel(pendingName.ifBlank { streamAddress }, pendingGroup, resolved))
+                        result.add(Channel(pendingName.ifBlank { streamAddress }, pendingGroup, resolved, pendingEpgId))
                         pendingName = ""
                         pendingGroup = ""
+                        pendingEpgId = ""
                     }
                 } catch (_: Exception) { }
             }
