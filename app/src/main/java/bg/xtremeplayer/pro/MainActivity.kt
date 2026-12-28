@@ -2,6 +2,11 @@ package bg.xtremeplayer.pro
 
 import android.os.Bundle
 import android.net.Uri
+import android.view.View
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
@@ -58,6 +63,27 @@ private fun XtremeHome() {
     var channels by remember { mutableStateOf<List<Channel>>(emptyList()) }
     var playingChannel by remember { mutableStateOf<Channel?>(null) }
     var playbackError by remember { mutableStateOf("") }
+    var isFullscreen by remember { mutableStateOf(false) }
+
+    DisposableEffect(isFullscreen) {
+        val window = (context as? android.app.Activity)?.window
+        if (isFullscreen) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window?.decorView?.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                )
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window?.decorView?.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window?.decorView?.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+        }
+    }
+    BackHandler(enabled = isFullscreen) { isFullscreen = false }
     var status by remember { mutableStateOf("Готов за добавяне на плейлиста") }
     var loading by remember { mutableStateOf(false) }
 
@@ -168,6 +194,19 @@ private fun XtremeHome() {
                             factory = { viewContext -> PlayerView(viewContext).apply { useController = true; player = exo } },
                             update = { it.player = exo }
                         )
+                        TextButton(onClick = { isFullscreen = true }) { Text("⛶ Цял екран") }
+                        if (isFullscreen) {
+                            Dialog(
+                                onDismissRequest = { isFullscreen = false },
+                                properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+                            ) {
+                                AndroidView(
+                                    modifier = Modifier.fillMaxSize(),
+                                    factory = { viewContext -> PlayerView(viewContext).apply { useController = true; player = exo } },
+                                    update = { it.player = exo }
+                                )
+                            }
+                        }
                         if (playbackError.isNotBlank()) Text(playbackError, color = Color(0xFFFF8A80))
                     }
                     Spacer(Modifier.height(10.dp))
