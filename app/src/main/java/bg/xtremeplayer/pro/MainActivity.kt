@@ -321,7 +321,15 @@ private fun XtremeHome() {
 
 }
 
-private fun displayGroup(raw: String): String {\n    val group = raw.trim().ifBlank { "Без категория" }\n    val countries = listOf("България", "Български", "Bulgaria", "BG", "Germany", "Deutschland", "Германия", "United Kingdom", "UK", "Англия", "Italy", "Италия", "France", "Франция", "Spain", "Испания", "Turkey", "Турция", "Greece", "Гърция", "Romania", "Румъния", "Serbia", "Сърбия", "Russia", "Русия", "USA", "САЩ")\n    val normalized = group.lowercase()\n    val country = countries.firstOrNull { normalized == it.lowercase() || normalized.startsWith(it.lowercase() + " ") || normalized.startsWith(it.lowercase() + " |") || normalized.startsWith(it.lowercase() + " -") }\n    return country ?: group\n}\n\nprivate fun fetchXtreamChannels(server: String, username: String, password: String): List<Channel> {
+private fun displayGroup(raw: String): String {
+    val group = raw.trim().ifBlank { "Без категория" }
+    val countries = listOf("България", "Български", "Bulgaria", "BG", "Germany", "Deutschland", "Германия", "United Kingdom", "UK", "Англия", "Italy", "Италия", "France", "Франция", "Spain", "Испания", "Turkey", "Турция", "Greece", "Гърция", "Romania", "Румъния", "Serbia", "Сърбия", "Russia", "Русия", "USA", "САЩ")
+    val normalized = group.lowercase()
+    val country = countries.firstOrNull { normalized == it.lowercase() || normalized.startsWith(it.lowercase() + " ") || normalized.startsWith(it.lowercase() + " |") || normalized.startsWith(it.lowercase() + " -") }
+    return country ?: group
+}
+
+private fun fetchXtreamChannels(server: String, username: String, password: String): List<Channel> {
     fun enc(value: String) = java.net.URLEncoder.encode(value, "UTF-8")
     val base = server.trimEnd('/')
     val authUrl = "$base/player_api.php?username=${enc(username)}&password=${enc(password)}"
