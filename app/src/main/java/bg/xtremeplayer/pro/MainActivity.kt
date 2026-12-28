@@ -201,8 +201,14 @@ private fun parseM3u(content: String): List<Channel> {
         if (line.startsWith("#EXTINF", ignoreCase = true)) {
             val comma = line.lastIndexOf(',')
             pendingName = if (comma >= 0) line.substring(comma + 1).trim() else "Канал"
-            val groupMatch = Regex("""group-title="([^"]*)"""").find(line)
-            pendingGroup = groupMatch?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            val groupStart = line.indexOf("group-title=", ignoreCase = true)
+            pendingGroup = if (groupStart >= 0) {
+                val valueStart = groupStart + "group-title=".length
+                if (line.getOrNull(valueStart) == '"') {
+                    val end = line.indexOf('"', valueStart + 1)
+                    if (end > valueStart) line.substring(valueStart + 1, end).trim() else ""
+                } else ""
+            } else ""
         } else if (line.isNotEmpty() && !line.startsWith("#") &&
             (line.startsWith("http://") || line.startsWith("https://"))) {
             result.add(Channel(pendingName.ifBlank { line }, pendingGroup, line))
