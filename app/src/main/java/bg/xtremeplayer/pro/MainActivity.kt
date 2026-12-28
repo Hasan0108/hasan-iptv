@@ -348,23 +348,29 @@ private fun parseXmlTv(xml: String): List<EpgProgram> {
     val result = mutableListOf<EpgProgram>()
     val parser = Xml.newPullParser()
     parser.setInput(StringReader(xml))
+    var channelId = ""
+    var start = 0L
+    var stop = 0L
+    var title = ""
+    var insideProgramme = false
     var event = parser.eventType
     while (event != XmlPullParser.END_DOCUMENT) {
-        if (event == XmlPullParser.START_TAG && parser.name == "programme") {
-            val channelId = parser.getAttributeValue(null, "channel").orEmpty()
-            val start = parseXmlTvDate(parser.getAttributeValue(null, "start").orEmpty())
-            val stop = parseXmlTvDate(parser.getAttributeValue(null, "stop").orEmpty())
-            var title = ""
-            var depth = 1
-            while (depth > 0) {
-                event = parser.next()
-                if (event == XmlPullParser.START_TAG) {
-                    depth++
-                    if (parser.name == "title" && title.isBlank()) title = parser.nextText().trim()
-                } else if (event == XmlPullParser.END_TAG) depth--
-                if (event == XmlPullParser.END_DOCUMENT) break
+        if (event == XmlPullParser.START_TAG) {
+            when (parser.name) {
+                "programme" -> {
+                    insideProgramme = true
+                    channelId = parser.getAttributeValue(null, "channel").orEmpty()
+                    start = parseXmlTvDate(parser.getAttributeValue(null, "start").orEmpty())
+                    stop = parseXmlTvDate(parser.getAttributeValue(null, "stop").orEmpty())
+                    title = ""
+                }
+                "title" -> if (insideProgramme && title.isBlank()) title = parser.nextText().trim()
             }
-            if (channelId.isNotBlank() && title.isNotBlank() && start > 0L && stop > start) result.add(EpgProgram(channelId, title, start, stop))
+        } else if (event == XmlPullParser.END_TAG && parser.name == "programme") {
+            if (channelId.isNotBlank() && title.isNotBlank() && start > 0L && stop > start) {
+                result.add(EpgProgram(channelId, title, start, stop))
+            }
+            insideProgramme = false
         }
         event = parser.next()
     }
