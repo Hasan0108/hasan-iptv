@@ -303,6 +303,8 @@ private fun XtremeHome() {
         )
     }
 
+}
+
 private fun fetchXtreamChannels(server: String, username: String, password: String): List<Channel> {
     fun enc(value: String) = java.net.URLEncoder.encode(value, "UTF-8")
     val base = server.trimEnd('/')
