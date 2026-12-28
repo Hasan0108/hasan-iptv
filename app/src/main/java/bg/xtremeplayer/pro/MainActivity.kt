@@ -65,6 +65,8 @@ private fun XtremeHome() {
     var playingChannel by remember { mutableStateOf<Channel?>(null) }
     var playbackError by remember { mutableStateOf("") }
     var isFullscreen by remember { mutableStateOf(false) }
+    val favorites = remember { mutableStateListOf<String>() }
+    var showFavoritesOnly by remember { mutableStateOf(false) }
 
     DisposableEffect(isFullscreen) {
         val window = (context as? android.app.Activity)?.window
@@ -133,6 +135,8 @@ private fun XtremeHome() {
                 playlists.add(Playlist(o.getString("id"), o.getString("name"), o.getString("url"), o.optString("type", "m3u"), o.optString("username", ""), o.optString("password", "")))
             }
         } catch (_: Exception) { }
+        val savedFavorites = context.getSharedPreferences("xtreme_player", 0).getStringSet("favorites", emptySet()).orEmpty()
+        favorites.addAll(savedFavorites)
         playlists.toList().forEach { refresh(it, false) }
     }
 
@@ -175,7 +179,12 @@ private fun XtremeHome() {
                         Text(selected!!.name, color = Color.White, style = MaterialTheme.typography.titleLarge)
                         TextButton(onClick = { selected = null; channels = emptyList() }) { Text("Назад") }
                     }
-                    Text("${channels.size} канала", color = Color(0xFFB8C2D9))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("${channels.size} канала", color = Color(0xFFB8C2D9))
+                        TextButton(onClick = { showFavoritesOnly = !showFavoritesOnly }) {
+                            Text(if (showFavoritesOnly) "Всички канали" else "★ Любими")
+                        }
+                    }
                     playingChannel?.let { channel ->
                         val exo = remember(channel.url) { ExoPlayer.Builder(context).build() }
                         DisposableEffect(exo) {
@@ -216,7 +225,8 @@ private fun XtremeHome() {
                     }
                     Spacer(Modifier.height(10.dp))
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val grouped = channels.groupBy { it.group.ifBlank { "Без категория" } }
+                        val visibleChannels = if (showFavoritesOnly) channels.filter { favorites.contains(it.url) } else channels
+                        val grouped = visibleChannels.groupBy { displayGroup(it.group) }
                         grouped.forEach { (group, entries) ->
                             item(key = "group_$group") {
                                 Text(group, color = Color(0xFF72B7FF), style = MaterialTheme.typography.titleMedium,
@@ -224,8 +234,14 @@ private fun XtremeHome() {
                             }
                             items(entries) { channel ->
                                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF18233B)),
-                                    modifier = Modifier.fillMaxWidth().clickable { playingChannel = channel; playbackError = "" }) {
-                                    Text(channel.name, color = Color.White, modifier = Modifier.padding(12.dp))
+                                    modifier = Modifier.fillMaxWidth()) {
+                                    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(channel.name, color = Color.White, modifier = Modifier.weight(1f).clickable { playingChannel = channel; playbackError = "" }.padding(vertical = 14.dp))
+                                        TextButton(onClick = {
+                                            if (favorites.contains(channel.url)) favorites.remove(channel.url) else favorites.add(channel.url)
+                                            context.getSharedPreferences("xtreme_player", 0).edit().putStringSet("favorites", favorites.toSet()).apply()
+                                        }) { Text(if (favorites.contains(channel.url)) "★" else "☆", color = Color(0xFFFFD166)) }
+                                    }
                                 }
                             }
                         }
@@ -305,7 +321,7 @@ private fun XtremeHome() {
 
 }
 
-private fun fetchXtreamChannels(server: String, username: String, password: String): List<Channel> {
+private fun displayGroup(raw: String): String {\n    val group = raw.trim().ifBlank { "Без категория" }\n    val countries = listOf("България", "Български", "Bulgaria", "BG", "Germany", "Deutschland", "Германия", "United Kingdom", "UK", "Англия", "Italy", "Италия", "France", "Франция", "Spain", "Испания", "Turkey", "Турция", "Greece", "Гърция", "Romania", "Румъния", "Serbia", "Сърбия", "Russia", "Русия", "USA", "САЩ")\n    val normalized = group.lowercase()\n    val country = countries.firstOrNull { normalized == it.lowercase() || normalized.startsWith(it.lowercase() + " ") || normalized.startsWith(it.lowercase() + " |") || normalized.startsWith(it.lowercase() + " -") }\n    return country ?: group\n}\n\nprivate fun fetchXtreamChannels(server: String, username: String, password: String): List<Channel> {
     fun enc(value: String) = java.net.URLEncoder.encode(value, "UTF-8")
     val base = server.trimEnd('/')
     val authUrl = "$base/player_api.php?username=${enc(username)}&password=${enc(password)}"
